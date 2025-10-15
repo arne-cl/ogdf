@@ -1,0 +1,3 @@
+# Visualization dependencies (add to base requirements)
+streamlit>=1.28.0
+networkx>=3.0

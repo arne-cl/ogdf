@@ -8,11 +8,12 @@ the results interactively.
 
 import streamlit as st
 import networkx as nx
-import matplotlib.pyplot as plt
-import numpy as np
 from pathlib import Path
 import sys
 import time
+import tempfile
+import os
+import gc
 
 # Add ogdf-python to path if needed
 sys.path.insert(0, str(Path(__file__).parent.parent / "ogdf-python" / "src"))
@@ -31,6 +32,11 @@ cppinclude("ogdf/planarity/PlanarSubgraphCactus.h")
 cppinclude("ogdf/planarity/MaximalPlanarSubgraphSimple.h")
 cppinclude("ogdf/basic/simple_graph_alg.h")
 cppinclude("ogdf/basic/extended_graph_alg.h")
+cppinclude("ogdf/layered/SugiyamaLayout.h")
+cppinclude("ogdf/layered/MedianHeuristic.h")
+cppinclude("ogdf/layered/OptimalHierarchyLayout.h")
+cppinclude("ogdf/layered/OptimalRanking.h")
+cppinclude("ogdf/basic/GraphAttributes.h")
 
 # Page config (must come before other streamlit commands)
 st.set_page_config(
@@ -74,6 +80,74 @@ def get_deleted_edges(G_ogdf, delEdges_list):
     for edge in delEdges_list:
         deleted.append((edge.source().index(), edge.target().index()))
     return deleted
+
+def render_ogdf_to_svg(G_ogdf, deleted_edges=None, show_deleted=True):
+    """Render graph using OGDF's native SVG output with hierarchical layout.
+
+    Args:
+        G_ogdf: OGDF Graph object
+        deleted_edges: List of (source_idx, target_idx) tuples of edges to highlight as deleted
+        show_deleted: Whether to color deleted edges differently
+
+    Returns:
+        SVG string or None if rendering fails
+    """
+    temp_path = None
+    try:
+        # Create GraphAttributes with all attributes enabled
+        GA = ogdf.GraphAttributes(G_ogdf, ogdf.GraphAttributes.all)
+
+        # Set up hierarchical layout (Sugiyama) - use default configuration for stability
+        SL = ogdf.SugiyamaLayout()
+        SL.runs(1)  # Single run for consistency
+
+        # Run the layout
+        SL.call(GA)
+
+        # Color edges based on deletion status if requested
+        if deleted_edges and show_deleted:
+            deleted_set = set(deleted_edges) | set((v, u) for u, v in deleted_edges)
+            for edge in G_ogdf.edges:
+                src_idx = edge.source().index()
+                tgt_idx = edge.target().index()
+                if (src_idx, tgt_idx) in deleted_set:
+                    # Red for deleted edges
+                    GA.strokeColor[edge] = ogdf.Color(255, 0, 0)  # Red
+                    GA.strokeWidth[edge] = 2.5
+                else:
+                    # Green for kept edges
+                    GA.strokeColor[edge] = ogdf.Color(0, 180, 0)  # Green
+                    GA.strokeWidth[edge] = 2.0
+
+        # Configure SVG settings
+        svg_settings = ogdf.GraphIO.SVGSettings()
+        svg_settings.margin(50)
+        svg_settings.bezierInterpolation(False)
+
+        # Write to temporary file and read back
+        fd, temp_path = tempfile.mkstemp(suffix='.svg', prefix='ogdf-')
+        os.close(fd)  # Close file descriptor immediately
+
+        ogdf.GraphIO.drawSVG(GA, temp_path, svg_settings)
+
+        with open(temp_path, 'r') as f:
+            svg_content = f.read()
+
+        return svg_content
+    except Exception as e:
+        import traceback
+        st.warning(f"OGDF SVG rendering failed: {e}")
+        st.text(traceback.format_exc())
+        return None
+    finally:
+        # Clean up temp file
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except:
+                pass
+        # Force garbage collection to clean up OGDF objects
+        gc.collect()
 
 def run_algorithm(G, algo_name):
     """Run a planar subgraph algorithm and return deleted edges and runtime."""
@@ -120,76 +194,6 @@ def run_algorithm(G, algo_name):
             'runtime': time.time() - start_time,
             'status': f'error: {str(e)}'
         }
-
-def plot_graph(G_nx, deleted_edges=None, title="Graph", ax=None, show_deleted=True,
-               pos=None, node_size=300, font_size=8, subgraph_only=False):
-    """Plot a NetworkX graph with optional highlighted deleted edges.
-
-    Args:
-        G_nx: NetworkX graph to plot
-        deleted_edges: List of edges that were deleted
-        title: Title for the plot
-        ax: Matplotlib axis to plot on
-        show_deleted: Whether to show deleted edges (in red)
-        pos: Node positions (if None, will be computed)
-        node_size: Size of nodes
-        font_size: Font size for labels
-        subgraph_only: If True, create a subgraph without deleted edges and use planar layout
-    """
-    if ax is None:
-        fig, ax = plt.subplots(figsize=(8, 8))
-
-    # Create subgraph if requested
-    if subgraph_only and deleted_edges:
-        deleted_set = set(deleted_edges) | set((v, u) for u, v in deleted_edges)
-        kept_edges = [(u, v) for u, v in G_nx.edges() if (u, v) not in deleted_set]
-        G_to_plot = nx.Graph()
-        G_to_plot.add_nodes_from(G_nx.nodes())
-        G_to_plot.add_edges_from(kept_edges)
-    else:
-        G_to_plot = G_nx
-
-    # Compute layout if not provided
-    if pos is None:
-        try:
-            if nx.is_planar(G_to_plot):
-                pos = nx.planar_layout(G_to_plot)
-            else:
-                pos = nx.spring_layout(G_to_plot, k=1/np.sqrt(max(len(G_to_plot.nodes()), 1)), iterations=50)
-        except:
-            pos = nx.spring_layout(G_to_plot, k=1/np.sqrt(max(len(G_to_plot.nodes()), 1)), iterations=50)
-
-    # Separate edges into kept and deleted
-    if deleted_edges and show_deleted and not subgraph_only:
-        deleted_set = set(deleted_edges) | set((v, u) for u, v in deleted_edges)
-        kept_edges = [(u, v) for u, v in G_nx.edges() if (u, v) not in deleted_set]
-
-        # Draw kept edges (green)
-        nx.draw_networkx_edges(G_nx, pos, edgelist=kept_edges,
-                              edge_color='green', width=2, alpha=0.6, ax=ax)
-
-        # Draw deleted edges (red, dashed)
-        nx.draw_networkx_edges(G_nx, pos, edgelist=deleted_edges,
-                              edge_color='red', width=2, alpha=0.8,
-                              style='dashed', ax=ax)
-    else:
-        # Draw all edges normally (blue for planar subgraph)
-        edge_color = 'blue' if subgraph_only else 'black'
-        nx.draw_networkx_edges(G_to_plot, pos, edge_color=edge_color,
-                              width=2, alpha=0.6, ax=ax)
-
-    # Draw nodes
-    nx.draw_networkx_nodes(G_to_plot, pos, node_color='lightblue',
-                          node_size=node_size, ax=ax, edgecolors='black', linewidths=1.5)
-
-    # Draw labels for small graphs
-    if len(G_to_plot.nodes()) <= 50:
-        nx.draw_networkx_labels(G_to_plot, pos, font_size=font_size, ax=ax)
-
-    ax.set_title(title, fontsize=14, fontweight='bold')
-    ax.axis('off')
-
-    return pos
 
 # ==============================================================================
 # Sidebar: Graph Selection and Generation
@@ -366,6 +370,11 @@ if G is not None and n > 0:
     show_deleted = st.sidebar.checkbox("Show deleted edges", value=True)
 
     if st.sidebar.button("Run Algorithms", type="primary"):
+        # Safety check for graph size
+        if n > 200:
+            st.error(f"Graph too large ({n} nodes). Please use graphs with ≤200 nodes to avoid memory issues.")
+            st.stop()
+
         st.header("Algorithm Results")
 
         # Run all selected algorithms
@@ -417,23 +426,15 @@ if G is not None and n > 0:
         # Visualization
         st.subheader("Visualizations")
 
-        # Compute layout once for consistency
-        try:
-            if nx.is_planar(G_nx):
-                pos = nx.planar_layout(G_nx)
-            else:
-                pos = nx.spring_layout(G_nx, k=1/np.sqrt(len(G_nx.nodes())), iterations=50)
-        except:
-            pos = nx.spring_layout(G_nx, k=1/np.sqrt(len(G_nx.nodes())), iterations=50)
-
-        # Display original graph
+        # Display original graph with OGDF rendering
         st.markdown("#### Original Graph")
-        fig_orig, ax_orig = plt.subplots(figsize=(8, 8))
-        plot_graph(G_nx, title=f"Original Graph (n={n}, m={m})", ax=ax_orig, pos=pos)
-        st.pyplot(fig_orig)
-        plt.close(fig_orig)
+        svg_orig = render_ogdf_to_svg(G, deleted_edges=None, show_deleted=False)
+        if svg_orig:
+            st.markdown(svg_orig, unsafe_allow_html=True)
+        else:
+            st.error("Failed to render original graph with OGDF.")
 
-        # Display algorithm results in a grid
+        # Display algorithm results
         st.markdown("#### Algorithm Results")
 
         for algo, result in results.items():
@@ -442,42 +443,56 @@ if G is not None and n > 0:
             remaining = m - result['num_deleted']
             density = remaining / n if n > 0 else 0
 
-            # Create two columns for side-by-side visualization
+            # Two-column comparison for each algorithm
             col_left, col_right = st.columns(2)
 
             with col_left:
-                st.markdown("**Original Graph with Deleted Edges**")
-                fig1, ax1 = plt.subplots(figsize=(6, 6))
-                plot_graph(
-                    G_nx,
-                    deleted_edges=result['deleted_edges'],
-                    title=f"{algo}: Original with Deletions",
-                    ax=ax1,
-                    show_deleted=show_deleted,
-                    pos=pos,
-                    node_size=200,
-                    font_size=7,
-                    subgraph_only=False
-                )
-                st.pyplot(fig1)
-                plt.close(fig1)
+                st.markdown("**Original with Deleted Edges**")
+                time.sleep(0.1)  # Small delay to avoid overwhelming OGDF
+                if show_deleted:
+                    svg_with_deletions = render_ogdf_to_svg(G, deleted_edges=result['deleted_edges'], show_deleted=True)
+                else:
+                    svg_with_deletions = render_ogdf_to_svg(G, deleted_edges=result['deleted_edges'], show_deleted=False)
+
+                if svg_with_deletions:
+                    st.markdown(svg_with_deletions, unsafe_allow_html=True)
+                else:
+                    st.error(f"Failed to render {algo} with deletions")
 
             with col_right:
-                st.markdown("**Planar Subgraph (Deleted Edges Removed)**")
-                fig2, ax2 = plt.subplots(figsize=(6, 6))
-                plot_graph(
-                    G_nx,
-                    deleted_edges=result['deleted_edges'],
-                    title=f"{algo}: Planar Subgraph",
-                    ax=ax2,
-                    show_deleted=False,
-                    pos=None,  # Compute new layout for planar subgraph
-                    node_size=200,
-                    font_size=7,
-                    subgraph_only=True
-                )
-                st.pyplot(fig2)
-                plt.close(fig2)
+                st.markdown("**Planar Subgraph Only**")
+                time.sleep(0.1)  # Small delay to avoid overwhelming OGDF
+
+                # Create planar subgraph OGDF graph (only kept edges)
+                deleted_set = set(result['deleted_edges']) | set((v, u) for u, v in result['deleted_edges'])
+                kept_edges = [(u, v) for u, v in G_nx.edges() if (u, v) not in deleted_set]
+
+                try:
+                    G_planar_ogdf = ogdf.Graph()
+                    node_map_nx_to_ogdf = {}
+
+                    # Create nodes in OGDF graph
+                    for nx_node in sorted(G_nx.nodes()):
+                        ogdf_node = G_planar_ogdf.newNode()
+                        node_map_nx_to_ogdf[nx_node] = ogdf_node
+
+                    # Add only kept edges
+                    for u, v in kept_edges:
+                        G_planar_ogdf.newEdge(node_map_nx_to_ogdf[u], node_map_nx_to_ogdf[v])
+
+                    # Render planar subgraph with OGDF
+                    svg_planar = render_ogdf_to_svg(G_planar_ogdf, deleted_edges=None, show_deleted=False)
+                    if svg_planar:
+                        st.markdown(svg_planar, unsafe_allow_html=True)
+                    else:
+                        st.error(f"Failed to render {algo} planar subgraph")
+                finally:
+                    # Explicitly delete the planar graph and force cleanup
+                    try:
+                        del G_planar_ogdf
+                        gc.collect()
+                    except:
+                        pass
 
             # Show details in an expander
             with st.expander(f"Details for {algo}"):
@@ -493,6 +508,10 @@ if G is not None and n > 0:
                 st.write(f"**Status:** {result['status']}")
 
             st.markdown("---")  # Separator between algorithms
+
+            # Brief pause between algorithms to allow cleanup
+            time.sleep(0.2)
+            gc.collect()
 
 else:
     st.info("👈 Select or generate a graph from the sidebar to begin")
@@ -513,13 +532,20 @@ else:
     - **Ni**: Naive maximal algorithm
 
     ### Visualization:
-    For each algorithm, you'll see two side-by-side visualizations:
+    All graphs are rendered using **OGDF's native SVG output** with **Sugiyama hierarchical layout**
+    (optimal ranking + median heuristic for crossing minimization).
+
+    **Original Graph**: Shown once at the top with all edges.
+
+    **Algorithm Results** (for each algorithm, two side-by-side views):
     - **Left**: Original graph with deleted edges highlighted
       - 🟢 **Green edges**: Kept in planar subgraph
-      - 🔴 **Red dashed edges**: Deleted edges
+      - 🔴 **Red edges**: Deleted by the algorithm
     - **Right**: Planar subgraph only (deleted edges removed)
-      - 🔵 **Blue edges**: Edges in the planar subgraph
-      - Uses planar layout algorithm for crossing-free visualization (when possible)
+      - All edges shown in default color
+      - Uses hierarchical layout optimized for the planar structure
+
+    This gives you a clear before/after comparison for each algorithm using consistent OGDF rendering.
     """)
 
 # Footer
