@@ -22,6 +22,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <random>
 #include <string>
@@ -96,43 +97,46 @@ Result runAlgorithm(const Graph& G, const std::string& graphType, int targetDens
 }
 
 /**
- * @brief Run all algorithms on a graph (BM, BM+, C, C+, Ni)
+ * @brief Run all algorithms on a graph in parallel (BM, BM+, C, C+, Ni)
  */
 std::vector<Result> runAllAlgorithms(const Graph& G, const std::string& graphType,
 		int targetDensity, int instanceNum) {
 	std::vector<Result> results;
 
-	// BM (Boyer-Myrvold)
-	{
+	// Launch all algorithms in parallel using std::async
+	auto futureBM = std::async(std::launch::async, [&]() {
 		PlanarSubgraphBoyerMyrvold bm;
-		results.push_back(runAlgorithm(G, graphType, targetDensity, instanceNum, "BM", bm));
-	}
+		return runAlgorithm(G, graphType, targetDensity, instanceNum, "BM", bm);
+	});
 
-	// BM+ (Boyer-Myrvold + Maximal extension)
-	{
+	auto futureBMPlus = std::async(std::launch::async, [&]() {
 		PlanarSubgraphBoyerMyrvold bm;
 		MaximalPlanarSubgraphSimple<int> bmPlus(bm);
-		results.push_back(runAlgorithm(G, graphType, targetDensity, instanceNum, "BM+", bmPlus));
-	}
+		return runAlgorithm(G, graphType, targetDensity, instanceNum, "BM+", bmPlus);
+	});
 
-	// C (Cactus)
-	{
+	auto futureC = std::async(std::launch::async, [&]() {
 		PlanarSubgraphCactus<int> cactus;
-		results.push_back(runAlgorithm(G, graphType, targetDensity, instanceNum, "C", cactus));
-	}
+		return runAlgorithm(G, graphType, targetDensity, instanceNum, "C", cactus);
+	});
 
-	// C+ (Cactus + Maximal extension)
-	{
+	auto futureCPlus = std::async(std::launch::async, [&]() {
 		PlanarSubgraphCactus<int> cactus;
 		MaximalPlanarSubgraphSimple<int> cPlus(cactus);
-		results.push_back(runAlgorithm(G, graphType, targetDensity, instanceNum, "C+", cPlus));
-	}
+		return runAlgorithm(G, graphType, targetDensity, instanceNum, "C+", cPlus);
+	});
 
-	// Nï (Naive)
-	{
+	auto futureNi = std::async(std::launch::async, [&]() {
 		MaximalPlanarSubgraphSimple<int> naive;
-		results.push_back(runAlgorithm(G, graphType, targetDensity, instanceNum, "Ni", naive));
-	}
+		return runAlgorithm(G, graphType, targetDensity, instanceNum, "Ni", naive);
+	});
+
+	// Collect results in order (BM, BM+, C, C+, Ni)
+	results.push_back(futureBM.get());
+	results.push_back(futureBMPlus.get());
+	results.push_back(futureC.get());
+	results.push_back(futureCPlus.get());
+	results.push_back(futureNi.get());
 
 	return results;
 }
