@@ -180,6 +180,24 @@ For each benchmark set, produce:
 
 **Tools**: Python for analysis
 
+**Python Environment**:
+- **Virtual environment name**: `venv-replication`
+- **Setup**:
+  ```bash
+  cd experiments/replication
+  python -m venv venv-replication
+  source venv-replication/bin/activate
+  pip install -r requirements.txt
+  ```
+- **Dependencies**: pandas, numpy, matplotlib, seaborn, tabulate
+
+**Usage**:
+```bash
+source venv-replication/bin/activate  # Activate venv
+python analyze.py                      # Run analysis
+deactivate                             # Deactivate when done
+```
+
 **Estimated effort**: ~200-300 lines (Python)
 
 ### Optional Phase 5: Planarization Method Integration
