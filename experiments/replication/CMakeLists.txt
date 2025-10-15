@@ -9,3 +9,6 @@ endif()
 
 add_executable(replication-phase1 main.cpp)
 target_link_libraries(replication-phase1 OGDF)
+
+add_executable(replication-phase3 main-phase3.cpp)
+target_link_libraries(replication-phase3 OGDF)
