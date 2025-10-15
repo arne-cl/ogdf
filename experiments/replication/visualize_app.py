@@ -122,23 +122,45 @@ def run_algorithm(G, algo_name):
         }
 
 def plot_graph(G_nx, deleted_edges=None, title="Graph", ax=None, show_deleted=True,
-               pos=None, node_size=300, font_size=8):
-    """Plot a NetworkX graph with optional highlighted deleted edges."""
+               pos=None, node_size=300, font_size=8, subgraph_only=False):
+    """Plot a NetworkX graph with optional highlighted deleted edges.
+
+    Args:
+        G_nx: NetworkX graph to plot
+        deleted_edges: List of edges that were deleted
+        title: Title for the plot
+        ax: Matplotlib axis to plot on
+        show_deleted: Whether to show deleted edges (in red)
+        pos: Node positions (if None, will be computed)
+        node_size: Size of nodes
+        font_size: Font size for labels
+        subgraph_only: If True, create a subgraph without deleted edges and use planar layout
+    """
     if ax is None:
         fig, ax = plt.subplots(figsize=(8, 8))
+
+    # Create subgraph if requested
+    if subgraph_only and deleted_edges:
+        deleted_set = set(deleted_edges) | set((v, u) for u, v in deleted_edges)
+        kept_edges = [(u, v) for u, v in G_nx.edges() if (u, v) not in deleted_set]
+        G_to_plot = nx.Graph()
+        G_to_plot.add_nodes_from(G_nx.nodes())
+        G_to_plot.add_edges_from(kept_edges)
+    else:
+        G_to_plot = G_nx
 
     # Compute layout if not provided
     if pos is None:
         try:
-            if nx.is_planar(G_nx):
-                pos = nx.planar_layout(G_nx)
+            if nx.is_planar(G_to_plot):
+                pos = nx.planar_layout(G_to_plot)
             else:
-                pos = nx.spring_layout(G_nx, k=1/np.sqrt(len(G_nx.nodes())), iterations=50)
+                pos = nx.spring_layout(G_to_plot, k=1/np.sqrt(max(len(G_to_plot.nodes()), 1)), iterations=50)
         except:
-            pos = nx.spring_layout(G_nx, k=1/np.sqrt(len(G_nx.nodes())), iterations=50)
+            pos = nx.spring_layout(G_to_plot, k=1/np.sqrt(max(len(G_to_plot.nodes()), 1)), iterations=50)
 
     # Separate edges into kept and deleted
-    if deleted_edges and show_deleted:
+    if deleted_edges and show_deleted and not subgraph_only:
         deleted_set = set(deleted_edges) | set((v, u) for u, v in deleted_edges)
         kept_edges = [(u, v) for u, v in G_nx.edges() if (u, v) not in deleted_set]
 
@@ -151,17 +173,18 @@ def plot_graph(G_nx, deleted_edges=None, title="Graph", ax=None, show_deleted=Tr
                               edge_color='red', width=2, alpha=0.8,
                               style='dashed', ax=ax)
     else:
-        # Draw all edges normally
-        nx.draw_networkx_edges(G_nx, pos, edge_color='black',
-                              width=1.5, alpha=0.5, ax=ax)
+        # Draw all edges normally (blue for planar subgraph)
+        edge_color = 'blue' if subgraph_only else 'black'
+        nx.draw_networkx_edges(G_to_plot, pos, edge_color=edge_color,
+                              width=2, alpha=0.6, ax=ax)
 
     # Draw nodes
-    nx.draw_networkx_nodes(G_nx, pos, node_color='lightblue',
+    nx.draw_networkx_nodes(G_to_plot, pos, node_color='lightblue',
                           node_size=node_size, ax=ax, edgecolors='black', linewidths=1.5)
 
     # Draw labels for small graphs
-    if len(G_nx.nodes()) <= 50:
-        nx.draw_networkx_labels(G_nx, pos, font_size=font_size, ax=ax)
+    if len(G_to_plot.nodes()) <= 50:
+        nx.draw_networkx_labels(G_to_plot, pos, font_size=font_size, ax=ax)
 
     ax.set_title(title, fontsize=14, fontweight='bold')
     ax.axis('off')
@@ -413,33 +436,63 @@ if G is not None and n > 0:
         # Display algorithm results in a grid
         st.markdown("#### Algorithm Results")
 
-        cols = st.columns(min(len(results), 3))
+        for algo, result in results.items():
+            st.markdown(f"##### {algo}")
 
-        for idx, (algo, result) in enumerate(results.items()):
-            with cols[idx % 3]:
-                remaining = m - result['num_deleted']
-                density = remaining / n if n > 0 else 0
+            remaining = m - result['num_deleted']
+            density = remaining / n if n > 0 else 0
 
-                fig, ax = plt.subplots(figsize=(6, 6))
+            # Create two columns for side-by-side visualization
+            col_left, col_right = st.columns(2)
+
+            with col_left:
+                st.markdown("**Original Graph with Deleted Edges**")
+                fig1, ax1 = plt.subplots(figsize=(6, 6))
                 plot_graph(
                     G_nx,
                     deleted_edges=result['deleted_edges'],
-                    title=f"{algo}\nDeleted: {result['num_deleted']}, Density: {density:.2f}",
-                    ax=ax,
+                    title=f"{algo}: Original with Deletions",
+                    ax=ax1,
                     show_deleted=show_deleted,
                     pos=pos,
                     node_size=200,
-                    font_size=7
+                    font_size=7,
+                    subgraph_only=False
                 )
-                st.pyplot(fig)
-                plt.close(fig)
+                st.pyplot(fig1)
+                plt.close(fig1)
 
-                with st.expander(f"Details for {algo}"):
-                    st.write(f"**Deleted edges:** {result['num_deleted']}")
-                    st.write(f"**Remaining edges:** {remaining}")
-                    st.write(f"**Subgraph density:** {density:.3f}")
-                    st.write(f"**Runtime:** {result['runtime']:.4f}s")
-                    st.write(f"**Status:** {result['status']}")
+            with col_right:
+                st.markdown("**Planar Subgraph (Deleted Edges Removed)**")
+                fig2, ax2 = plt.subplots(figsize=(6, 6))
+                plot_graph(
+                    G_nx,
+                    deleted_edges=result['deleted_edges'],
+                    title=f"{algo}: Planar Subgraph",
+                    ax=ax2,
+                    show_deleted=False,
+                    pos=None,  # Compute new layout for planar subgraph
+                    node_size=200,
+                    font_size=7,
+                    subgraph_only=True
+                )
+                st.pyplot(fig2)
+                plt.close(fig2)
+
+            # Show details in an expander
+            with st.expander(f"Details for {algo}"):
+                col_a, col_b, col_c, col_d = st.columns(4)
+                with col_a:
+                    st.metric("Deleted Edges", result['num_deleted'])
+                with col_b:
+                    st.metric("Remaining Edges", remaining)
+                with col_c:
+                    st.metric("Subgraph Density", f"{density:.3f}")
+                with col_d:
+                    st.metric("Runtime (s)", f"{result['runtime']:.4f}")
+                st.write(f"**Status:** {result['status']}")
+
+            st.markdown("---")  # Separator between algorithms
 
 else:
     st.info("👈 Select or generate a graph from the sidebar to begin")
@@ -460,8 +513,13 @@ else:
     - **Ni**: Naive maximal algorithm
 
     ### Visualization:
-    - 🟢 **Green edges**: Kept in planar subgraph
-    - 🔴 **Red dashed edges**: Deleted edges
+    For each algorithm, you'll see two side-by-side visualizations:
+    - **Left**: Original graph with deleted edges highlighted
+      - 🟢 **Green edges**: Kept in planar subgraph
+      - 🔴 **Red dashed edges**: Deleted edges
+    - **Right**: Planar subgraph only (deleted edges removed)
+      - 🔵 **Blue edges**: Edges in the planar subgraph
+      - Uses planar layout algorithm for crossing-free visualization (when possible)
     """)
 
 # Footer
